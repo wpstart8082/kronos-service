@@ -1,20 +1,20 @@
 <div align="center">
 
-<h2><b>Kronos 增强分支：A 股微调权重 · 生产级预测服务 · 自定义数据微调</b></h2>
-<p><b>An Enhanced Fork of <a href="https://github.com/shiyu-coder/Kronos">Kronos</a> (AAAI 2026) — A-Share Fine-tuned Weights, Production Forecasting Service & CSV Fine-tuning Pipeline</b></p>
+<h2><b>Kronos Service：A 股微调权重 · 生产级预测服务 · 自定义数据微调</b></h2>
+<p><b>Kronos Service — An Enhanced Fork of <a href="https://github.com/shiyu-coder/Kronos">Kronos</a> (AAAI 2026): A-Share Fine-tuned Weights, Production Forecasting Service & CSV Fine-tuning Pipeline</b></p>
 
 </div>
 
 <div align="center">
 
-<a href="https://github.com/wpstart8082/Kronos/stargazers">
-<img src="https://img.shields.io/github/stars/wpstart8082/Kronos?color=lightblue" alt="GitHub Stars">
+<a href="https://github.com/wpstart8082/kronos-service/stargazers">
+<img src="https://img.shields.io/github/stars/wpstart8082/kronos-service?color=lightblue" alt="GitHub Stars">
 </a>
-<a href="https://github.com/wpstart8082/Kronos/network/members">
-<img src="https://img.shields.io/github/forks/wpstart8082/Kronos?color=yellow" alt="GitHub Forks">
+<a href="https://github.com/wpstart8082/kronos-service/network/members">
+<img src="https://img.shields.io/github/forks/wpstart8082/kronos-service?color=yellow" alt="GitHub Forks">
 </a>
-<a href="https://github.com/wpstart8082/Kronos/graphs/commit-activity">
-<img src="https://img.shields.io/github/last-commit/wpstart8082/Kronos?color=blue" alt="Last Commit">
+<a href="https://github.com/wpstart8082/kronos-service/graphs/commit-activity">
+<img src="https://img.shields.io/github/last-commit/wpstart8082/kronos-service?color=blue" alt="Last Commit">
 </a>
 <a href="https://github.com/shiyu-coder/Kronos">
 <img src="https://img.shields.io/badge/Forked_from-shiyu--coder%2FKronos-orange" alt="Forked from shiyu-coder/Kronos">
@@ -23,7 +23,7 @@
 <img src="https://img.shields.io/badge/🤗-Hugging_Face-yellow" alt="Hugging Face">
 </a>
 <a href="./LICENSE">
-<img src="https://img.shields.io/github/license/wpstart8082/Kronos?color=green" alt="License">
+<img src="https://img.shields.io/github/license/wpstart8082/kronos-service?color=green" alt="License">
 </a>
 
 </div>
@@ -67,7 +67,7 @@
 适合：想要一个开箱即用、可直接调用的 K 线预测 API。
 
 ```bash
-git clone https://github.com/wpstart8082/Kronos.git
+git clone https://github.com/wpstart8082/kronos-service.git
 cd Kronos
 git lfs pull                     # 拉取 A 股微调权重（约 400MB）
 cd kronos_service
