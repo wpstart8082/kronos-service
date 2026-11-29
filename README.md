@@ -1,11 +1,165 @@
 <div align="center">
-  <h2><b>Kronos: A Foundation Model for the Language of Financial Markets </b></h2>
-</div>
 
+<h2><b>Kronos 增强分支：A 股微调权重 · 生产级预测服务 · 自定义数据微调</b></h2>
+<p><b>An Enhanced Fork of <a href="https://github.com/shiyu-coder/Kronos">Kronos</a> (AAAI 2026) — A-Share Fine-tuned Weights, Production Forecasting Service & CSV Fine-tuning Pipeline</b></p>
+
+</div>
 
 <div align="center">
 
-</a> 
+<a href="https://github.com/wpstart8082/Kronos/stargazers">
+<img src="https://img.shields.io/github/stars/wpstart8082/Kronos?color=lightblue" alt="GitHub Stars">
+</a>
+<a href="https://github.com/wpstart8082/Kronos/network/members">
+<img src="https://img.shields.io/github/forks/wpstart8082/Kronos?color=yellow" alt="GitHub Forks">
+</a>
+<a href="https://github.com/wpstart8082/Kronos/graphs/commit-activity">
+<img src="https://img.shields.io/github/last-commit/wpstart8082/Kronos?color=blue" alt="Last Commit">
+</a>
+<a href="https://github.com/shiyu-coder/Kronos">
+<img src="https://img.shields.io/badge/Forked_from-shiyu--coder%2FKronos-orange" alt="Forked from shiyu-coder/Kronos">
+</a>
+<a href="https://huggingface.co/NeoQuasar">
+<img src="https://img.shields.io/badge/🤗-Hugging_Face-yellow" alt="Hugging Face">
+</a>
+<a href="./LICENSE">
+<img src="https://img.shields.io/github/license/wpstart8082/Kronos?color=green" alt="License">
+</a>
+
+</div>
+
+<p align="center">
+
+<img src="./figures/logo.png" width="100">
+
+</p>
+
+> **本仓库是 [Kronos](https://github.com/shiyu-coder/Kronos)（首个开源金融市场 K 线基础模型，AAAI 2026）的增强分支。**
+> 在完整保留上游能力的基础上，本分支提供**开箱即用的 A 股全市场微调权重**、**生产级预测服务（REST API + 管理后台 + Docker 部署）**与**自定义 CSV 数据微调流水线**，让 Kronos 从"论文模型"变成可以直接部署使用的 A 股预测工具。
+>
+> **EN:** This fork ships ready-to-use A-share fine-tuned Kronos weights (via Git LFS), a production-grade forecasting service (REST API + admin dashboard + Docker GPU deployment), and a CSV-based fine-tuning pipeline — turning Kronos from a research model into a deployable A-share forecasting tool.
+
+## 🌟 本分支亮点（Why This Fork）
+
+| 特性 | 说明 | 入口 |
+|---|---|---|
+| 🏋️ **Kronos-AS-v1：A 股全市场微调权重** | 基于 Kronos-base 在 **5,761 只 A 股全市场日 K**（2015-01 → 2026-11，后复权，约 764 万训练窗口）上微调；`safetensors` 权重随仓库以 Git LFS 分发，clone 即用、无需训练 | [`models/Kronos-AS-v1`](models/Kronos-AS-v1) |
+| 🌐 **生产级预测服务** | FastAPI REST 服务 + Vue3 管理后台（密钥签发 / 参数热调 / 监控自检）+ Docker GPU 一键部署；股票 / 指数**双模型自动路由**，回测最优参数自动预设，零参数即可调用 | [`kronos_service/`](kronos_service/README.md) |
+| 📈 **回测验证的参数配方** | 14 个 A 股指数 + 191 只分层抽样股票、近 3,000 组参数网格回测，给出指数 / 股票两域最优调用参数（已内置为服务默认值） | [`finetune/docs/双模型参数回测报告.md`](finetune/docs/双模型参数回测报告.md) |
+| 📄 **自定义 CSV 微调流水线** | 不依赖 Qlib，任意 OHLCV CSV 即可顺序微调 Tokenizer + Predictor，支持 DDP 多卡训练 | [`finetune_csv/`](finetune_csv/README_CN.md) |
+| 🧰 **更多示例与工具** | akshare 数据抓取、批量预测、GUI、策略回测等示例脚本 | [`examples/`](examples) |
+
+### 📊 微调效果（真实回测验证）
+
+2025-07 → 2026-11 全市场 Top50 组合回测（含交易成本），同一 `max` 信号下：
+
+| 模型 | 含成本年化超额 |
+|---|---|
+| Kronos-base（原版零样本） | **-14.18%** |
+| **Kronos-AS-v1（本分支微调）** | **+4.82%** |
+
+四个信号方向全部同向改善；tokenizer val loss 0.0096 → 0.0078，predictor best val loss **3.15**（随机基线 ≈ 13.9）。按推荐参数调用时，指数轮动场景含成本年化超额可达 **+15.0%（IR 1.08，最大回撤 -17.5%）**。完整训练记录与参数网格报告见 [`finetune/docs/A股微调训练计划.md`](finetune/docs/A股微调训练计划.md) 与 [`finetune/docs/双模型参数回测报告.md`](finetune/docs/双模型参数回测报告.md)。
+
+## 🚀 快速开始（三种用法）
+
+### 方式一：Docker 一键启动预测服务（推荐）
+
+适合：想要一个开箱即用、可直接调用的 K 线预测 API。
+
+```bash
+git clone https://github.com/wpstart8082/Kronos.git
+cd Kronos
+git lfs pull                     # 拉取 A 股微调权重（约 400MB）
+cd kronos_service
+cp .env.example .env             # 编辑 .env：设置管理员密码
+docker compose up -d --build
+```
+
+> 宿主机要求：NVIDIA GPU + 驱动（Windows 下为 Docker Desktop WSL2 后端），镜像自带 CUDA 运行时，无需安装 CUDA Toolkit。纯 CPU 环境也可运行（推理变慢）。
+
+启动后访问：
+
+- 管理后台（签发 API Key、系统配置、监控自检）：<http://localhost:8000/admin>
+- OpenAPI 交互文档（可直接试调）：<http://localhost:8000/api/docs>
+
+调用示例（**推荐零参数用法**：只传 `symbol` + `data`，`pred_len` / `lookback` / `temperature` 等参数自动按标的类型填充回测最优值）：
+
+```python
+import requests
+
+resp = requests.post(
+    "http://localhost:8000/v1/predict",
+    headers={"X-API-Key": "kron-xxxx"},   # 在管理后台签发
+    json={
+        # 股票代码 → 自动路由 kronos-as-base；指数（如 sh000300）→ 自动路由 kronos-base
+        "symbol": "300308",
+        "data": [
+            {"timestamp": "2026-11-10", "open": 100.1, "high": 102.3, "low": 99.5,
+             "close": 101.8, "volume": 123456, "amount": 12345678.0},
+            # ... 更多历史 K 线（2~6000 行）
+        ],
+    },
+)
+print(resp.json())
+```
+
+> ⚠️ **复权约定**：`kronos-as-base` 的训练数据为**后复权**日线——输入股票 K 线须为后复权，输出同样位于后复权空间，请取**相对涨跌幅**使用。
+
+### 方式二：Python 直接加载本地微调权重
+
+适合：已有自己的数据管道，只需要微调后的模型做离线推理。
+
+```python
+from model import Kronos, KronosTokenizer, KronosPredictor
+
+# 加载本仓库自带的 A 股微调权重（Git LFS）
+tokenizer = KronosTokenizer.from_pretrained("models/Kronos-Tokenizer-AS-v1")
+model = Kronos.from_pretrained("models/Kronos-AS-v1")
+
+predictor = KronosPredictor(model, tokenizer, max_context=512)
+# 之后与上游用法完全一致，见下方「📈 Making Forecasts」
+```
+
+也可以随时换回 Hugging Face 原版零样本权重（`NeoQuasar/Kronos-base` 等），接口完全一致。
+
+### 方式三：用你自己的 CSV 数据微调
+
+适合：想在自己的品种 / 周期上定制模型。无需 Qlib，准备含 `timestamps / open / high / low / close / volume / amount` 列的 CSV 即可：
+
+```bash
+cd finetune_csv
+python train_sequential.py --config configs/config_ali09988_candle-5min.yaml
+```
+
+详细配置说明见 [`finetune_csv/README_CN.md`](finetune_csv/README_CN.md)；基于 Qlib 的 A 股全市场微调流程（即本分支 AS 权重的训练方法，可复现）见 [`finetune/docs/A股微调训练计划.md`](finetune/docs/A股微调训练计划.md)。
+
+## 📚 仓库结构导览
+
+| 目录 | 内容 |
+|---|---|
+| [`model/`](model) | Kronos 模型与 Tokenizer 定义（与上游一致） |
+| [`models/`](models) | 本地模型权重：A 股微调版 + HF 原版（Git LFS 分发） |
+| [`kronos_service/`](kronos_service/README.md) | 预测服务：REST API、管理后台、Docker 部署 |
+| [`finetune/`](finetune) | Qlib 版微调流水线（A 股 / 指数，含完整训练文档） |
+| [`finetune_csv/`](finetune_csv/README_CN.md) | 自定义 CSV 微调流水线 |
+| [`examples/`](examples) | 预测 / 回测 / 数据抓取示例脚本 |
+| [`webui/`](webui/README.md) | 上游自带的简易 Web UI |
+
+## 🤝 与原项目的关系
+
+本仓库 fork 自 [shiyu-coder/Kronos](https://github.com/shiyu-coder/Kronos)（论文 [arXiv:2508.02739](https://arxiv.org/abs/2508.02739)，已被 AAAI 2026 接收）。上游的模型、代码与文档是本分支的基础，全部保留于下文；本分支的全部扩展（AS 微调权重、预测服务、CSV 微调流水线、参数回测配方）均建立在其上。**如果本分支对你有帮助，欢迎 Star，也请务必给 [上游项目](https://github.com/shiyu-coder/Kronos) 点个 Star。**
+
+---
+---
+
+# 📖 上游项目文档（Original Kronos README）
+
+<div align="center">
+  <h2><b>Kronos: A Foundation Model for the Language of Financial Markets </b></h2>
+</div>
+
+<div align="center">
+
 <a href="https://huggingface.co/NeoQuasar"> 
 <img src="https://img.shields.io/badge/🤗-Hugging_Face-yellow" alt="Hugging Face"> 
 </a> 
@@ -37,24 +191,13 @@
   <a href="https://zdoc.app/zh/shiyu-coder/Kronos">中文</a>
 </div>
 
-<p align="center">
-
-<img src="./figures/logo.png" width="100">
-
-</p>
-
 > Kronos is the **first open-source foundation model** for financial candlesticks (K-lines), 
 > trained on data from over **45 global exchanges**.
-
-
-</div>
 
 ## 📰 News
 *   🚩 **[2025.11.10]** Kronos has been accpeted by AAAI 2026.
 *   🚩 **[2025.08.17]** We have released the scripts for fine-tuning! Check them out to adapt Kronos to your own tasks.
 *   🚩 **[2025.08.02]** Our paper is now available on [arXiv](https://arxiv.org/abs/2508.02739)!
-
-<p align="center">
 
 ## 📜 Introduction
 
@@ -325,13 +468,3 @@ If you use Kronos in your research, we would appreciate a citation to our [paper
 
 ## 📜 License 
 This project is licensed under the [MIT License](./LICENSE).
-
-
-
-
-
-
-
-
-
-
