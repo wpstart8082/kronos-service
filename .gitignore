@@ -78,7 +78,10 @@ tmp/
 # kronos prediction service runtime artifacts
 kronos_service/instance/
 kronos_service/logs/
-models/
+models/*
+# 两个 AS 模型目录需入库（权重文件走 Git LFS，见 .gitattributes）
+!models/Kronos-AS-v1/
+!models/Kronos-Tokenizer-AS-v1/
 volumes/
 
 # fine-tune run artifacts (checkpoints, predictions, audit dumps, deploy keys)
