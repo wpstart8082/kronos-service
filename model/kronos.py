@@ -386,7 +386,7 @@ def sample_from_logits(logits, temperature=1.0, top_k=None, top_p=None, sample_l
     return x
 
 
-def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False):
+def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False, return_path_std=False):
     with torch.no_grad():
         x = torch.clip(x, -clip, clip)
 
@@ -466,6 +466,11 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
         # .float() upcasts bf16 (when the caller wraps this in autocast) so
         # .numpy() works; it is a no-op for fp32.
         preds = z.cpu().float().numpy()
+        if return_path_std:
+            # Per-path dispersion (ddof=1 sample std; caller only asks when
+            # sample_count > 1): the model's own uncertainty about this step,
+            # complementing the mean signal. Same normalized space as preds.
+            return preds.mean(axis=1), preds.std(axis=1, ddof=1)
         preds = np.mean(preds, axis=1)
 
         return preds
@@ -507,18 +512,22 @@ class KronosPredictor:
         self.tokenizer = self.tokenizer.to(self.device)
         self.model = self.model.to(self.device)
 
-    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose):
+    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose, return_path_std=False):
 
         x_tensor = torch.from_numpy(np.array(x).astype(np.float32)).to(self.device)
         x_stamp_tensor = torch.from_numpy(np.array(x_stamp).astype(np.float32)).to(self.device)
         y_stamp_tensor = torch.from_numpy(np.array(y_stamp).astype(np.float32)).to(self.device)
 
-        preds = auto_regressive_inference(self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor, self.max_context, pred_len,
-                                          self.clip, T, top_k, top_p, sample_count, verbose)
+        out = auto_regressive_inference(self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor, self.max_context, pred_len,
+                                        self.clip, T, top_k, top_p, sample_count, verbose, return_path_std=return_path_std)
+        if return_path_std:
+            means, stds = out
+            return means[:, -pred_len:, :], stds[:, -pred_len:, :]
+        preds = out
         preds = preds[:, -pred_len:, :]
         return preds
 
-    def predict(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True):
+    def predict(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True, return_path_std=False):
 
         if not isinstance(df, pd.DataFrame):
             raise ValueError("Input must be a pandas DataFrame.")
@@ -552,16 +561,29 @@ class KronosPredictor:
         x_stamp = x_stamp[np.newaxis, :]
         y_stamp = y_stamp[np.newaxis, :]
 
-        preds = self.generate(x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose)
+        out = self.generate(x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose,
+                            return_path_std=return_path_std)
+        cols = self.price_cols + [self.vol_col, self.amt_vol]
+        if return_path_std:
+            if sample_count < 2:
+                raise ValueError("return_path_std requires sample_count >= 2 (single path has no dispersion)")
+            means, stds = out
+            means = means.squeeze(0)
+            stds = stds.squeeze(0)
+            # Denormalization: mean takes scale+offset, std takes scale only
+            # (std(a*X) = |a|*std(X)) - both in real price units.
+            pred_df = pd.DataFrame(means * (x_std + 1e-5) + x_mean, columns=cols, index=y_timestamp)
+            std_df = pd.DataFrame(stds * (x_std + 1e-5), columns=cols, index=y_timestamp)
+            return pred_df, std_df
 
-        preds = preds.squeeze(0)
+        preds = out.squeeze(0)
         preds = preds * (x_std + 1e-5) + x_mean
 
-        pred_df = pd.DataFrame(preds, columns=self.price_cols + [self.vol_col, self.amt_vol], index=y_timestamp)
+        pred_df = pd.DataFrame(preds, columns=cols, index=y_timestamp)
         return pred_df
 
 
-    def predict_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True):
+    def predict_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True, return_path_std=False):
         """
         Perform parallel (batch) prediction on multiple time series. All series must have the same historical length and prediction length (pred_len).
 
@@ -651,14 +673,25 @@ class KronosPredictor:
         x_stamp_batch = np.stack(x_stamp_list, axis=0).astype(np.float32) # (B, seq_len, time_feat)
         y_stamp_batch = np.stack(y_stamp_list, axis=0).astype(np.float32) # (B, pred_len, time_feat)
 
-        preds = self.generate(x_batch, x_stamp_batch, y_stamp_batch, pred_len, T, top_k, top_p, sample_count, verbose)
-        # preds: (B, pred_len, feat)
+        out = self.generate(x_batch, x_stamp_batch, y_stamp_batch, pred_len, T, top_k, top_p, sample_count, verbose,
+                            return_path_std=return_path_std)
+        # out: preds (B, pred_len, feat), or (means, stds) when return_path_std
+        cols = self.price_cols + [self.vol_col, self.amt_vol]
+        if return_path_std:
+            if sample_count < 2:
+                raise ValueError("return_path_std requires sample_count >= 2 (single path has no dispersion)")
+            g_means, g_stds = out
 
-        pred_dfs = []
+        pred_dfs, std_dfs = [], []
         for i in range(num_series):
-            preds_i = preds[i] * (stds[i] + 1e-5) + means[i]
-            pred_df = pd.DataFrame(preds_i, columns=self.price_cols + [self.vol_col, self.amt_vol], index=y_timestamp_list[i])
+            if return_path_std:
+                preds_i = g_means[i] * (stds[i] + 1e-5) + means[i]
+                stds_i = g_stds[i] * (stds[i] + 1e-5)  # std scales by scale factor only
+                std_dfs.append(pd.DataFrame(stds_i, columns=cols, index=y_timestamp_list[i]))
+            else:
+                preds_i = out[i] * (stds[i] + 1e-5) + means[i]
+            pred_df = pd.DataFrame(preds_i, columns=cols, index=y_timestamp_list[i])
             pred_dfs.append(pred_df)
 
-        return pred_dfs
+        return (pred_dfs, std_dfs) if return_path_std else pred_dfs
 

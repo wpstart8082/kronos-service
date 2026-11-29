@@ -72,7 +72,7 @@ class FakePredictor:
     """Deterministic stand-in for KronosPredictor."""
 
     def predict(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9,
-                sample_count=1, verbose=False):
+                sample_count=1, verbose=False, return_path_std=False):
         last_close = float(df["close"].iloc[-1])
         n = len(y_timestamp)
         step = max(last_close * 0.001, 0.01)
@@ -85,11 +85,21 @@ class FakePredictor:
             "volume": [1000.0] * n,
             "amount": [c * 1000 for c in closes],
         }
-        return pd.DataFrame(data, index=pd.DatetimeIndex(pd.to_datetime(list(y_timestamp))))
+        idx = pd.DatetimeIndex(pd.to_datetime(list(y_timestamp)))
+        pred_df = pd.DataFrame(data, index=idx)
+        if return_path_std:
+            # Deterministic pseudo-dispersion: grows with horizon like real paths.
+            std_df = pd.DataFrame({c: [step * (i + 1) for i in range(n)] for c in data},
+                                  index=idx)
+            return pred_df, std_df
+        return pred_df
 
     def predict_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, **kw):
-        return [self.predict(df, x, y, pred_len, **kw) for df, x, y in
+        outs = [self.predict(df, x, y, pred_len, **kw) for df, x, y in
                 zip(df_list, x_timestamp_list, y_timestamp_list)]
+        if kw.get("return_path_std"):
+            return [o[0] for o in outs], [o[1] for o in outs]
+        return outs
 
 
 @pytest.fixture()

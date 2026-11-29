@@ -22,6 +22,7 @@ from .inference import (
     format_predictions,
     run_prediction,
     run_prediction_batch,
+    unwrap_prediction,
 )
 
 logger = logging.getLogger("kronos.queue")
@@ -221,9 +222,11 @@ class InferenceQueue:
         queue_ms = int((job.started_at - job.submitted_at) * 1000)
         try:
             with self._model_manager.acquire(job.model_key) as loaded:
-                pred_df, inference_ms = run_prediction(
-                    loaded.predictor, job.prepared, job.params
+                pred_out, inference_ms = run_prediction(
+                    loaded.predictor, job.prepared, job.params,
+                    with_path_std=job.params.sample_count > 1,
                 )
+                pred_df, std_df = unwrap_prediction(pred_out)
                 check_prediction_sane(pred_df, job.params.pred_len)
             self._infer_ms_hist.append(inference_ms)
             self._finish(
@@ -231,7 +234,7 @@ class InferenceQueue:
                 JobResult(
                     task_id=job.task_id,
                     status="succeeded",
-                    predictions=format_predictions(pred_df),
+                    predictions=format_predictions(pred_df, std_df),
                     inference_ms=inference_ms,
                     queue_ms=queue_ms,
                 ),
@@ -261,18 +264,23 @@ class InferenceQueue:
         params = group[0].params
         try:
             with self._model_manager.acquire(group[0].model_key) as loaded:
-                pred_dfs, inference_ms = run_prediction_batch(
-                    loaded.predictor, [j.prepared for j in group], params
+                pred_out, inference_ms = run_prediction_batch(
+                    loaded.predictor, [j.prepared for j in group], params,
+                    with_path_std=params.sample_count > 1,
                 )
+                if isinstance(pred_out, tuple):
+                    pred_dfs, std_dfs = pred_out
+                else:
+                    pred_dfs, std_dfs = pred_out, [None] * len(pred_out)
             self._infer_ms_hist.append(inference_ms)
-            for j, pred_df in zip(group, pred_dfs):
+            for j, pred_df, std_df in zip(group, pred_dfs, std_dfs):
                 check_prediction_sane(pred_df, j.params.pred_len)
                 self._finish(
                     j,
                     JobResult(
                         task_id=j.task_id,
                         status="succeeded",
-                        predictions=format_predictions(pred_df),
+                        predictions=format_predictions(pred_df, std_df),
                         inference_ms=inference_ms,
                         queue_ms=int((j.started_at - j.submitted_at) * 1000),
                     ),

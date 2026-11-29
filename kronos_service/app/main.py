@@ -12,6 +12,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -107,14 +108,22 @@ def create_app(settings: Settings | None = None, preload: list[str] | None = Non
         writer.stop()
         engine.dispose()
 
+    # Swagger UI assets are vendored under static/vendor (downloaded from the
+    # npmmirror CDN) so /api/docs renders on networks where FastAPI's default
+    # cdn.jsdelivr.net is unreachable (blank page otherwise). If the vendor
+    # files are missing from the checkout we fall back to the CDN default.
+    vendor_dir = Path(__file__).resolve().parent.parent / "static" / "vendor"
+    local_docs = (vendor_dir / "swagger-ui-bundle.js").is_file() and (vendor_dir / "swagger-ui.css").is_file()
+
     app = FastAPI(
         title="Kronos 预测服务",
         version=__version__,
         description="Kronos K线预测模型 REST API（股票/指数等任意品种 K 线预测；"
-        "未指定 model 时按标的类型自动路由：指数→kronos-base 原版零样本，股票→kronos-as-base A股微调版。"
+        "未指定 model 时按标的类型自动路由：指数→kronos-base 原版零样本，股票→kronos-as-base A股微调版；"
+        "未指定的推理参数按标的类型自动填充回测最优预设。"
         "⚠️ 股票入参 K 线必须后复权(hfq)）",
         lifespan=lifespan,
-        docs_url="/api/docs",
+        docs_url=None if local_docs else "/api/docs",
         openapi_url="/api/openapi.json",
     )
 
@@ -188,6 +197,18 @@ def create_app(settings: Settings | None = None, preload: list[str] | None = Non
     static_dir = Path(__file__).resolve().parent.parent / "static" / "admin"
     if static_dir.is_dir():
         app.mount("/admin", StaticFiles(directory=str(static_dir), html=True), name="admin")
+
+    if local_docs:
+        app.mount("/static/vendor", StaticFiles(directory=str(vendor_dir)), name="vendor")
+
+        @app.get("/api/docs", include_in_schema=False)
+        async def swagger_ui():
+            return get_swagger_ui_html(
+                openapi_url=app.openapi_url,
+                title=f"{app.title} - Swagger UI",
+                swagger_js_url="/static/vendor/swagger-ui-bundle.js",
+                swagger_css_url="/static/vendor/swagger-ui.css",
+            )
 
     return app
 

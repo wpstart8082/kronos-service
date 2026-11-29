@@ -137,10 +137,17 @@ def parse_candles(
     )
 
 
-def run_prediction(predictor, prepared: PreparedInput, params: PredictParams) -> tuple[pd.DataFrame, int]:
-    """Run a single prediction; returns (pred_df, inference_ms)."""
+def run_prediction(predictor, prepared: PreparedInput, params: PredictParams,
+                   with_path_std: bool = False) -> tuple[Any, int]:
+    """Run a single prediction.
+
+    Returns ``(pred_out, inference_ms)`` where ``pred_out`` is the mean
+    ``pred_df``, or ``(pred_df, std_df)`` when ``with_path_std`` and
+    ``sample_count > 1`` (per-step dispersion across sample paths, real price
+    units - the model's own uncertainty, see :func:`unwrap_prediction`).
+    """
     t0 = time.perf_counter()
-    pred_df = predictor.predict(
+    pred_out = predictor.predict(
         df=prepared.df,
         x_timestamp=prepared.x_timestamp,
         y_timestamp=prepared.y_timestamp,
@@ -150,16 +157,23 @@ def run_prediction(predictor, prepared: PreparedInput, params: PredictParams) ->
         top_p=params.top_p,
         sample_count=params.sample_count,
         verbose=False,
+        return_path_std=with_path_std and params.sample_count > 1,
     )
-    return pred_df, int((time.perf_counter() - t0) * 1000)
+    return pred_out, int((time.perf_counter() - t0) * 1000)
 
 
 def run_prediction_batch(
-    predictor, prepared_list: list[PreparedInput], params: PredictParams
-) -> tuple[list[pd.DataFrame], int]:
-    """Batched prediction (all items must share lookback/pred_len)."""
+    predictor, prepared_list: list[PreparedInput], params: PredictParams,
+    with_path_std: bool = False,
+) -> tuple[Any, int]:
+    """Batched prediction (all items must share lookback/pred_len).
+
+    Returns ``(pred_out, inference_ms)`` where ``pred_out`` mirrors
+    :func:`run_prediction`: list of mean ``pred_df`` per series, or
+    ``(pred_dfs, std_dfs)`` when ``with_path_std`` and ``sample_count > 1``.
+    """
     t0 = time.perf_counter()
-    pred_dfs = predictor.predict_batch(
+    pred_out = predictor.predict_batch(
         [p.df for p in prepared_list],
         [p.x_timestamp for p in prepared_list],
         [p.y_timestamp for p in prepared_list],
@@ -169,24 +183,35 @@ def run_prediction_batch(
         top_p=params.top_p,
         sample_count=params.sample_count,
         verbose=False,
+        return_path_std=with_path_std and params.sample_count > 1,
     )
-    return pred_dfs, int((time.perf_counter() - t0) * 1000)
+    return pred_out, int((time.perf_counter() - t0) * 1000)
 
 
-def format_predictions(pred_df: pd.DataFrame) -> list[dict[str, Any]]:
+def unwrap_prediction(pred_out: Any) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """Normalize predictor output to ``(pred_df, std_df | None)``."""
+    if isinstance(pred_out, tuple):
+        return pred_out[0], pred_out[1]
+    return pred_out, None
+
+
+def format_predictions(pred_df: pd.DataFrame, std_df: pd.DataFrame | None = None) -> list[dict[str, Any]]:
     out = []
-    for ts, row in pred_df.iterrows():
-        out.append(
-            {
-                "timestamp": pd.Timestamp(ts).isoformat(),
-                "open": round(float(row["open"]), 6),
-                "high": round(float(row["high"]), 6),
-                "low": round(float(row["low"]), 6),
-                "close": round(float(row["close"]), 6),
-                "volume": round(float(row["volume"]), 2),
-                "amount": round(float(row["amount"]), 2),
-            }
-        )
+    for i, (ts, row) in enumerate(pred_df.iterrows()):
+        item = {
+            "timestamp": pd.Timestamp(ts).isoformat(),
+            "open": round(float(row["open"]), 6),
+            "high": round(float(row["high"]), 6),
+            "low": round(float(row["low"]), 6),
+            "close": round(float(row["close"]), 6),
+            "volume": round(float(row["volume"]), 2),
+            "amount": round(float(row["amount"]), 2),
+        }
+        if std_df is not None:
+            # Per-path close dispersion (real price units): model uncertainty
+            # for this step. Present only when sample_count > 1.
+            item["close_std"] = round(float(std_df.iloc[i]["close"]), 6)
+        out.append(item)
     return out
 
 

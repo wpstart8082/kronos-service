@@ -56,13 +56,25 @@ class PredictRequest(BaseModel):
         "不复权/前复权会因分红除权造成的价格跳变引入分布漂移; "
         "指数无除权事件, 原始价即等价于后复权",
     )
-    lookback: int | None = Field(None, ge=8, le=4096, description="参与预测的历史窗口长度")
-    pred_len: int = Field(..., ge=1, le=480, description="预测步数")
-    temperature: float = Field(1.0, gt=0, le=5)
+    lookback: int | None = Field(None, ge=8, le=4096, description="参与预测的历史窗口长度; 缺省按标的类型预设自动填充")
+    pred_len: int | None = Field(
+        None, ge=1, le=480,
+        description="预测步数; 缺省按标的类型预设自动填充(指数/股票均为 10, 回测验证的轮动周期)",
+    )
+    temperature: float | None = Field(
+        None, gt=0, le=5,
+        description="采样温度; 缺省按标的类型预设自动填充(指数 1.0 / 股票 1.3, 网格回测最优)",
+    )
     top_k: int = Field(0, ge=0, le=1024)
-    top_p: float = Field(0.9, gt=0, le=1)
-    sample_count: int = Field(1, ge=1, le=8, description="采样路径数, 结果取均值")
-    future_timestamps: list[str] | None = Field(None, description="显式指定未来时间戳, 长度须等于 pred_len")
+    top_p: float | None = Field(
+        None, gt=0, le=1,
+        description="核采样阈值; 缺省按标的类型预设自动填充(指数 0.99 / 股票 0.9)",
+    )
+    sample_count: int | None = Field(
+        None, ge=1, le=8,
+        description="采样路径数, 结果取均值; 缺省按标的类型预设自动填充(指数 1 / 股票 3)",
+    )
+    future_timestamps: list[str] | None = Field(None, description="显式指定未来时间戳, 长度须等于 pred_len(缺省即预设的 10)")
 
 
 @router.get("/models")
@@ -179,9 +191,11 @@ def _log(state, request: Request, key: KeyInfo, endpoint: str, status_code: int,
         inference_ms=inference_ms,
         model=(job.model_key if job else (body.model or state.cfg.get("default_model"))),
         symbol=body.symbol,
-        pred_len=body.pred_len,
-        lookback=body.lookback,
-        sample_count=body.sample_count,
+        # effective values (post preset-fill) once the job exists; raw body
+        # values may be None since presets moved defaults server-side
+        pred_len=(job.params.pred_len if job else body.pred_len),
+        lookback=(job.prepared.lookback if job else body.lookback),
+        sample_count=(job.params.sample_count if job else body.sample_count),
         task_id=job.task_id if job else None,
         client_ip=_client_ip(request),
         error=error[:500] if error else None,
@@ -205,6 +219,44 @@ def _resolve_model(body: PredictRequest, cfg) -> tuple[str, str | None]:
     return cfg.get("default_model"), None
 
 
+# Values applied when the asset type is unrecognized and no preset matches.
+# They equal the pre-preset API defaults, so a request without a recognizable
+# symbol behaves exactly like before.
+_GENERIC_PARAM_DEFAULTS = {"pred_len": 10, "temperature": 1.0, "top_p": 0.9, "sample_count": 1}
+
+
+def _effective_params(body: PredictRequest, cfg, routed_asset: str | None) -> dict[str, Any]:
+    """Fill unset inference parameters from per-asset backtest-optimized presets.
+
+    Preset selection follows the asset type - explicit ``asset_type`` wins,
+    then symbol inference, then whatever routing decided - independent of
+    which model serves the request (an explicitly requested ``kronos-base``
+    on an index symbol still gets index presets). Explicit caller values
+    always win. Hot-tunable via runtime_config (``enable_param_presets`` +
+    ``preset_<asset>_*`` keys); defaults come from the 2026-11-20 dual-model
+    grid backtest (outputs/param_sweep/REPORT.md).
+    """
+    asset = body.asset_type or infer_asset_type(body.symbol) or routed_asset
+    if cfg.get_bool("enable_param_presets") and asset in ("index", "stock"):
+        preset = {
+            "pred_len": cfg.get_int(f"preset_{asset}_pred_len"),
+            "lookback": cfg.get_int(f"preset_{asset}_lookback"),
+            "temperature": float(cfg.get(f"preset_{asset}_temperature")),
+            "top_p": float(cfg.get(f"preset_{asset}_top_p")),
+            "sample_count": cfg.get_int(f"preset_{asset}_sample_count"),
+        }
+    else:
+        preset = {**_GENERIC_PARAM_DEFAULTS, "lookback": None}
+    return {
+        "pred_len": body.pred_len if body.pred_len is not None else preset["pred_len"],
+        "temperature": body.temperature if body.temperature is not None else preset["temperature"],
+        "top_p": body.top_p if body.top_p is not None else preset["top_p"],
+        "sample_count": body.sample_count if body.sample_count is not None else preset["sample_count"],
+        # None lookback falls through to runtime default_lookback in parse_candles
+        "lookback": body.lookback if body.lookback is not None else preset["lookback"],
+    }
+
+
 async def _submit(body: PredictRequest, request: Request, key: KeyInfo, mode: str):
     state = request.app.state
     cfg = state.cfg
@@ -224,27 +276,28 @@ async def _submit(body: PredictRequest, request: Request, key: KeyInfo, mode: st
                 detail=f"模型 {model_key} 权重未部署(models/ 目录缺失且无 HF 回退), 无法服务; "
                 f"请部署权重或显式指定其他 model",
             )
-    if body.pred_len > cfg.get_int("max_pred_len"):
+    eff = _effective_params(body, cfg, routed_asset)
+    if eff["pred_len"] > cfg.get_int("max_pred_len"):
         raise HTTPException(status_code=422, detail=f"pred_len 超过当前配置上限 {cfg.get_int('max_pred_len')}")
-    if body.sample_count > cfg.get_int("max_sample_count"):
+    if eff["sample_count"] > cfg.get_int("max_sample_count"):
         raise HTTPException(status_code=422, detail=f"sample_count 超过当前配置上限 {cfg.get_int('max_sample_count')}")
-    if body.lookback and body.lookback > cfg.get_int("max_lookback"):
+    if eff["lookback"] and eff["lookback"] > cfg.get_int("max_lookback"):
         raise HTTPException(status_code=422, detail=f"lookback 超过当前配置上限 {cfg.get_int('max_lookback')}")
 
     params = PredictParams(
-        pred_len=body.pred_len,
-        temperature=body.temperature,
+        pred_len=eff["pred_len"],
+        temperature=eff["temperature"],
         top_k=body.top_k,
-        top_p=body.top_p,
-        sample_count=body.sample_count,
+        top_p=eff["top_p"],
+        sample_count=eff["sample_count"],
     )
     try:
         prepared = parse_candles(
             data=[c.model_dump() for c in body.data],
             model_key=model_key,
             cfg=cfg,
-            lookback_requested=body.lookback,
-            pred_len=body.pred_len,
+            lookback_requested=eff["lookback"],
+            pred_len=eff["pred_len"],
             future_timestamps=body.future_timestamps,
             symbol=body.symbol,
         )

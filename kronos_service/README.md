@@ -98,16 +98,26 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 | 字段 | 类型 | 必填 | 默认 | 约束 | 说明 |
 |---|---|---|---|---|---|
 | `data` | Candle[] | ✓ | — | 2~6000 行 | 历史K线数组；服务端按时间排序去重；**股票必须后复权**（见⚠️） |
-| `pred_len` | int | ✓ | — | 1~480 | 预测步数（根数），另受系统配置 `max_pred_len` 限制 |
-| `model` | string | — | 自动路由 | `kronos-base` / `kronos-as-base` | 显式指定则跳过自动路由（见「双模型自动路由」） |
-| `asset_type` | string | — | — | `index` / `stock` | 标的类型显式声明，优先于 `symbol` 自动识别 |
 | `symbol` | string | — | — | ≤32 字符 | 标的代码，用于路由与统计；指数请带前缀（`sh000300`） |
-| `lookback` | int | — | 400 | 8~4096，且 ≤ 模型上下文 512 | 实际参与推理的历史窗口根数；不足时自动取全部 |
-| `temperature` | float | — | 1.0 | (0, 5] | 采样温度，越低越保守 |
+| `asset_type` | string | — | — | `index` / `stock` | 标的类型显式声明，优先于 `symbol` 自动识别 |
+| `model` | string | — | 自动路由 | `kronos-base` / `kronos-as-base` | 显式指定则跳过自动路由（见「双模型自动路由」） |
+| `pred_len` | int | — | 按标的预设 | 1~480 | 预测步数（根数）。**缺省自动取 10**（回测验证的轮动周期）；另受 `max_pred_len` 限制 |
+| `lookback` | int | — | 按标的预设 | 8~4096，且 ≤ 模型上下文 512 | 实际参与推理的历史窗口根数；不足时自动取全部 |
+| `temperature` | float | — | 按标的预设 | (0, 5] | 采样温度。缺省按标的类型自动填充（见下表预设） |
 | `top_k` | int | — | 0 | 0~1024 | top-k 截断，0 = 不启用 |
-| `top_p` | float | — | 0.9 | (0, 1] | 核采样截断 |
-| `sample_count` | int | — | 1 | 1~8 | 采样路径数；**输出为多条路径的均值**（即回测 mean 信号） |
+| `top_p` | float | — | 按标的预设 | (0, 1] | 核采样截断。缺省按标的类型自动填充 |
+| `sample_count` | int | — | 按标的预设 | 1~8 | 采样路径数；**输出为多条路径的均值**（即回测 mean 信号） |
 | `future_timestamps` | string[] | — | 服务端推断 | 长度 = pred_len | 显式未来时间戳（需要精确 A 股节假日日历时使用） |
+
+**参数预设（推荐用法：只传 `symbol` + `data`）**：`pred_len` / `lookback` / `temperature` / `top_p` / `sample_count` 未显式指定时，服务端按标的类型自动填充**回测最优参数**，调用方无需关心：
+
+| 标的类型 | pred_len | lookback | temperature | top_p | sample_count |
+|---|---|---|---|---|---|
+| 指数（`sh000300` 等） | 10 | 400 | 1.0 | 0.99 | 1 |
+| 股票（`300308` 等） | 10 | 90 | 1.3 | 0.9 | 3 |
+| 未识别标的 | 10 | 400 | 1.0 | 0.9 | 1 |
+
+预设来自 2026-11-20 双模型网格回测（见 `outputs/param_sweep/REPORT.md`），可在管理后台「系统配置」热调（`preset_<asset>_*` 键，含 `enable_param_presets` 总开关）；**显式传参始终优先于预设**。实际生效参数在响应 `request` 字段回显。
 
 `Candle` 结构：
 
@@ -130,7 +140,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `request` | object | 实际生效参数：`{pred_len, lookback, temperature, top_k, top_p, sample_count}` |
 | `input` | object | 输入摘要：`{from, to, points(实际参与根数), frequency}`；frequency ∈ `daily` / `intraday` / `generic` |
 | `timings` | object | `{queue_ms, inference_ms, total_ms}` |
-| `predictions` | Candle[] | `pred_len` 根预测K线（多路径均值，位于与入参相同的**后复权空间**） |
+| `predictions` | Candle[] | `pred_len` 根预测K线（多路径均值，位于与入参相同的**后复权空间**）；`sample_count > 1` 时每根另附 `close_std`（float，逐路径 close 标准差，真实价格单位）——模型自身不确定性的直接估计，调用方可与市场波动率合成为联合置信区间（`sc=1` 单路径无离散度，不带该字段） |
 
 **异步 202**（`POST /v1/predict/async`）：`{task_id, status: "queued", status_url}`
 
@@ -151,6 +161,8 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ### 同步预测
 
+**推荐：零参数调用**——只传 `symbol` + `data`，其余参数（pred_len/lookback/temperature/top_p/sample_count）由服务端按标的类型自动填充回测最优预设（见上表），响应 `request` 字段回显实际生效值：
+
 ```bash
 curl -s http://localhost:8000/v1/predict \
   -H "X-API-Key: kron-你的密钥" -H "Content-Type: application/json" \
@@ -159,9 +171,21 @@ curl -s http://localhost:8000/v1/predict \
     "data": [
       {"timestamp":"2026-11-14 14:35:00","open":11.2,"high":11.3,"low":11.1,"close":11.25,"volume":1000,"amount":11250},
       ...（≥32 根，建议 400 根左右，升序或乱序均可，服务端会排序；股票须后复权，见下方⚠️）
-    ],
-    "pred_len": 48,
-    "temperature": 1.0, "top_p": 0.9, "sample_count": 1
+    ]
+  }'
+# → 股票自动: model=kronos-as-base, lookback=90, temperature=1.3, top_p=0.9, sample_count=3, pred_len=10
+# → 指数自动: model=kronos-base,   lookback=400, temperature=1.0, top_p=0.99, sample_count=1, pred_len=10
+```
+
+需要不同行为时显式传参即可（显式值始终优先），例如预测更长horizon：
+
+```bash
+curl -s http://localhost:8000/v1/predict \
+  -H "X-API-Key: kron-你的密钥" -H "Content-Type: application/json" \
+  -d '{
+    "symbol": "300308",
+    "data": [ ...同上... ],
+    "pred_len": 48
   }'
 ```
 
@@ -176,7 +200,7 @@ curl -s http://localhost:8000/v1/predict \
 }
 ```
 
-指数预测（自动路由到原版 `kronos-base`）：
+指数预测（自动路由到原版 `kronos-base`，参数同样自动填充指数预设）：
 
 ```bash
 curl -s http://localhost:8000/v1/predict \
@@ -184,10 +208,9 @@ curl -s http://localhost:8000/v1/predict \
   -d '{
     "symbol": "sh000300",           # 指数请带前缀, 见路由规则表
     "asset_type": "index",          # 可省; 裸 000xxx 代码歧义时必传
-    "data": [ ...后复权/原始日线, 建议约 400 根... ],
-    "pred_len": 10, "sample_count": 3
+    "data": [ ...后复权/原始日线, 约 400 根... ]
   }'
-# → "model": "kronos-base", "asset_type": "index"
+# → "model": "kronos-base", "asset_type": "index", "request": {"lookback": 400, "temperature": 1.0, "top_p": 0.99, "sample_count": 1, "pred_len": 10}
 ```
 
 ### 双模型自动路由
@@ -235,11 +258,15 @@ curl -s http://localhost:8000/v1/tasks/<task_id> -H "X-API-Key: kron-…"
 
 #### ③ 场景参数配方
 
+> 2026-11-20 双模型参数网格回测后修订（14 指数 × 82 推理配置 × 2952 派生配置，191 只抽样股票 × 112 派生配置；含成本组合回测 2025-07→2026-11、两半窗稳健性过滤）。完整报告见仓库 `outputs/param_sweep/REPORT.md`。**表中推荐参数已内建为服务端参数预设**：调用方不传参数时自动套用（管理后台可热调），见上文「参数预设」。
+
 | 场景 | lookback | pred_len | temperature | top_p | sample_count | 要点 |
 |---|---|---|---|---|---|---|
-| **指数轮动打分**（已回测验证） | 90~400 | 10 | 0.6 | 0.9 | 3 | 对 14 个指数各调一次，按「预测收盘均值相对末根收盘涨幅」降序取 TopN 持有轮动；即回测 mean 信号，含成本年化超额 +12.6%（vs 沪深300） |
-| **个股日线走势** | 90~400 | 10 | 0.6~1.0 | 0.9 | 1~3 | AS-v1 微调分布为「90 根历史→10 根未来」，`pred_len=10` 最贴合训练分布；更远外推可用但超出验证范围 |
-| **分钟线短线外推** | ~400 | ≤480 | 1.0 | 0.9 | 1 | 用原版 `kronos-base`（`model` 显式指定或 `asset_type` 缺省路由）；pred_len 大时走异步接口 |
+| **指数轮动打分**（回测验证✅） | **400** | 10 | **1.0** | **0.99** | **1** | 对 14 个指数各调一次，按「**预测末根收盘**相对末根历史收盘涨幅」降序取 TopN 轮动（last 信号）。含成本年化超额 **+15.0%**（IR 1.08），两半窗 +13.0%/+12.3% 一致；旧配方（90/0.6/0.9/3·max）仅 +4.8%。「A股微调版」在此场景亦可（400/1.3/0.99/5·last：+13.0%、IR 1.27、回撤更小） |
+| **个股日线走势**（回测验证✅） | **90** | 10 | **1.3** | 0.9 | **3** | 默认路由 `kronos-as-base`；排序信号取「预测窗口**最低**收盘相对末根涨幅」（min，保守情景），191 只抽样 Top50 含成本年化超额 +7.9%。若显式用 `kronos-base`：改 **T=0.6、sample_count=1、mean 信号**（同域 +11.8%）——全市场路由是否切换待新参数全市场验证 |
+| **分钟线短线外推** | ~400 | ≤480 | 1.0 | 0.9 | 1 | 用原版 `kronos-base`（`model` 显式指定或 `asset_type` 缺省路由）；pred_len 大时走异步接口（未参与本次日线回测） |
+
+**网格回测的其他可操作结论**：温度是最大杠杆（指数域 T=0.3 全面垫底，忌低温；个股域 T=0.6 优于 1.3）；sample_count 对信号质量边际收益可忽略（指数域 sc=1 即最优，时延省 ~3 倍）；指数域 ICIR 随 pred_len 增大而上升（h20 > h10 > h5），更长持有周期的轮动值得尝试。
 
 #### ④ 数据准备
 

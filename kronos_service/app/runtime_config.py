@@ -105,7 +105,78 @@ SCHEMA: dict[str, dict[str, Any]] = {
         "default": 400,
         "type": "int",
         "restart": False,
-        "desc": "未指定 lookback 时使用的历史窗口长度",
+        "desc": "未指定 lookback 且标的类型未识别时使用的历史窗口长度",
+    },
+    # ------------------------------------------------------------------
+    # 分资产类型参数预设（2026-11-20 双模型网格回测最优用法, 详见仓库
+    # outputs/param_sweep/REPORT.md）。请求未显式指定某参数时按标的类型
+    # 自动填充; 显式传参始终优先。管理员可热调, 无需重启。
+    # ------------------------------------------------------------------
+    "enable_param_presets": {
+        "default": True,
+        "type": "bool",
+        "restart": False,
+        "desc": "未显式指定的推理参数按标的类型自动填充回测最优预设(指数: 400/1.0/0.99/1, 股票: 90/1.3/0.9/3); 关闭后退回通用缺省值",
+    },
+    "preset_index_pred_len": {
+        "default": 10,
+        "type": "int",
+        "restart": False,
+        "desc": "指数请求未指定 pred_len 时的缺省值",
+    },
+    "preset_index_lookback": {
+        "default": 400,
+        "type": "int",
+        "restart": False,
+        "desc": "指数请求未指定 lookback 时的缺省值(回测最优, lb400 含成本年化超额 +15.0%)",
+    },
+    "preset_index_temperature": {
+        "default": 1.0,
+        "type": "float",
+        "restart": False,
+        "desc": "指数请求未指定 temperature 时的缺省值(回测最优 1.0; 低温 0.3 在指数域全面垫底)",
+    },
+    "preset_index_top_p": {
+        "default": 0.99,
+        "type": "float",
+        "restart": False,
+        "desc": "指数请求未指定 top_p 时的缺省值(回测最优 0.99)",
+    },
+    "preset_index_sample_count": {
+        "default": 1,
+        "type": "int",
+        "restart": False,
+        "desc": "指数请求未指定 sample_count 时的缺省值(回测最优 1, 单路径时延最省且信号不劣)",
+    },
+    "preset_stock_pred_len": {
+        "default": 10,
+        "type": "int",
+        "restart": False,
+        "desc": "股票请求未指定 pred_len 时的缺省值(贴合 AS-v1 训练分布 90→10)",
+    },
+    "preset_stock_lookback": {
+        "default": 90,
+        "type": "int",
+        "restart": False,
+        "desc": "股票请求未指定 lookback 时的缺省值(回测最优 90, 贴合训练分布)",
+    },
+    "preset_stock_temperature": {
+        "default": 1.3,
+        "type": "float",
+        "restart": False,
+        "desc": "股票请求未指定 temperature 时的缺省值(回测最优 1.3, 对应路由模型 kronos-as-base)",
+    },
+    "preset_stock_top_p": {
+        "default": 0.9,
+        "type": "float",
+        "restart": False,
+        "desc": "股票请求未指定 top_p 时的缺省值(回测 0.9)",
+    },
+    "preset_stock_sample_count": {
+        "default": 3,
+        "type": "int",
+        "restart": False,
+        "desc": "股票请求未指定 sample_count 时的缺省值(回测最优 3)",
     },
     "max_data_rows": {
         "default": 6000,
@@ -218,6 +289,8 @@ class RuntimeConfig:
 def _coerce(value: Any, type_name: str) -> Any:
     if type_name == "int":
         return int(value)
+    if type_name == "float":
+        return float(value)
     if type_name == "bool":
         if isinstance(value, str):
             return value.strip().lower() in ("1", "true", "yes", "on")
@@ -243,6 +316,16 @@ def _validate_range(key: str, value: Any) -> None:
         "log_retention_days": (1, 365),
         "task_retention_hours": (1, 720),
         "dynamic_batch_window_ms": (0, 1000),
+        "preset_index_pred_len": (1, 480),
+        "preset_stock_pred_len": (1, 480),
+        "preset_index_lookback": (8, 4096),
+        "preset_stock_lookback": (8, 4096),
+        "preset_index_temperature": (0.05, 5.0),
+        "preset_stock_temperature": (0.05, 5.0),
+        "preset_index_top_p": (0.05, 1.0),
+        "preset_stock_top_p": (0.05, 1.0),
+        "preset_index_sample_count": (1, 8),
+        "preset_stock_sample_count": (1, 8),
     }
     if key in hard_caps:
         lo, hi = hard_caps[key]
