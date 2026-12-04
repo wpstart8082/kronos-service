@@ -34,7 +34,7 @@ class PredictRequest(BaseModel):
     model: str | None = Field(
         None,
         description="kronos-base(原版) | kronos-as-base(A股微调版)。"
-        "缺省时按标的类型自动路由: 指数→kronos-base(原版零样本), 股票→kronos-as-base; "
+        "缺省时统一使用 kronos-as-base(A股微调版); "
         "显式传入本参数则跳过路由",
     )
     asset_type: Literal["index", "stock"] | None = Field(

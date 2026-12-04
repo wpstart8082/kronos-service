@@ -49,11 +49,11 @@ def _post(client, key, payload):
     return client.post("/v1/predict", headers=_hdr(key), json=payload)
 
 
-def test_route_index_symbol_to_zeroshot(client, api_key, fake_model):
+def test_route_index_symbol_to_finetuned(client, api_key, fake_model):
     r = _post(client, api_key, {"symbol": "sh000300", "data": make_daily_candles(), "pred_len": 5})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["model"] == "kronos-base"
+    assert body["model"] == "kronos-as-base"
     assert body["asset_type"] == "index"
 
 
@@ -70,7 +70,7 @@ def test_route_bare_000_falls_back_to_default(client, api_key, fake_model):
     r = _post(client, api_key, {"symbol": "000300", "data": make_daily_candles(), "pred_len": 5})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["model"] == "kronos-base"
+    assert body["model"] == "kronos-as-base"
     assert body["asset_type"] is None
 
 
@@ -79,7 +79,7 @@ def test_asset_type_overrides_symbol(client, api_key, fake_model):
     r = _post(client, api_key, {"symbol": "000300", "asset_type": "index",
                                 "data": make_daily_candles(), "pred_len": 5})
     assert r.status_code == 200, r.text
-    assert r.json()["model"] == "kronos-base"
+    assert r.json()["model"] == "kronos-as-base"
 
 
 def test_explicit_model_skips_routing(client, api_key, fake_model):
@@ -98,7 +98,7 @@ def test_routing_can_be_disabled_via_config(client, admin_token, api_key, fake_m
     r = _post(client, api_key, {"symbol": "sh000300", "data": make_daily_candles(), "pred_len": 5})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["model"] == "kronos-base"  # default_model fallback
+    assert body["model"] == "kronos-as-base"  # default_model fallback
     assert body["asset_type"] is None
 
 

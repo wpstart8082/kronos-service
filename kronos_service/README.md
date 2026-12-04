@@ -13,7 +13,7 @@
 ```
 
 - 单容器单进程：模型常驻内存，推理经有界队列 + 信号量并发控制，GPU（宿主机直通）上 pred_len=120 约秒级返回
-- **双模型自动路由**：未指定 `model` 时按标的类型分流 —— 指数 → `kronos-base`（原版零样本，指数回测最优），股票 → `kronos-as-base`（A股全市场微调版）；两个模型常驻显存（合计约 0.9GB），无需切换等待
+- **默认微调版，双模型可选**：未指定 `model` 时，股票、指数和未识别标的统一使用 `kronos-as-base`（A股全市场微调版）；仅显式传 `model=kronos-base` 时使用原版零样本。两个模型常驻显存（合计约 0.9GB），无需切换等待
 - 模型权重挂载宿主机 `./models/`（本地优先，缺失走 HF Hub 下载，同样落在宿主机）
 - SQLite(WAL) 存密钥/请求日志/任务/运行配置；日志双写控制台与 `logs/` 滚动文件
 
@@ -44,8 +44,8 @@ MSYS_NO_PATHCONV=1 docker cp kronos-finetune:/workspace/outputs/models/as_tokeni
 
 | 注册名 | 权重目录 | 用途 |
 |---|---|---|
-| `kronos-base` | `Kronos-base` + `Kronos-Tokenizer-base` | 原版零样本；**指数路由目标**（指数回测最优 mean 信号） |
-| `kronos-as-base` | `Kronos-AS-v1` + `Kronos-Tokenizer-AS-v1` | A股全市场微调v1；**股票路由目标**（股票回测大幅改善） |
+| `kronos-base` | `Kronos-base` + `Kronos-Tokenizer-base` | 原版零样本；仅在请求显式指定 `model=kronos-base` 时使用 |
+| `kronos-as-base` | `Kronos-AS-v1` + `Kronos-Tokenizer-AS-v1` | A股全市场微调v1；**所有未指定模型的请求默认使用** |
 
 ## 2. Docker 部署（GPU）
 
@@ -100,7 +100,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `data` | Candle[] | ✓ | — | 2~6000 行 | 历史K线数组；服务端按时间排序去重；**股票必须后复权**（见⚠️） |
 | `symbol` | string | — | — | ≤32 字符 | 标的代码，用于路由与统计；指数请带前缀（`sh000300`） |
 | `asset_type` | string | — | — | `index` / `stock` | 标的类型显式声明，优先于 `symbol` 自动识别 |
-| `model` | string | — | 自动路由 | `kronos-base` / `kronos-as-base` | 显式指定则跳过自动路由（见「双模型自动路由」） |
+| `model` | string | — | `kronos-as-base` | `kronos-base` / `kronos-as-base` | 缺省统一使用微调版；显式指定则跳过自动路由（见「双模型自动路由」） |
 | `pred_len` | int | — | 按标的预设 | 1~480 | 预测步数（根数）。**缺省自动取 10**（回测验证的轮动周期）；另受 `max_pred_len` 限制 |
 | `lookback` | int | — | 按标的预设 | 8~4096，且 ≤ 模型上下文 512 | 实际参与推理的历史窗口根数；不足时自动取全部 |
 | `temperature` | float | — | 按标的预设 | (0, 5] | 采样温度。缺省按标的类型自动填充（见下表预设） |
@@ -174,7 +174,7 @@ curl -s http://localhost:8000/v1/predict \
     ]
   }'
 # → 股票自动: model=kronos-as-base, lookback=90, temperature=1.3, top_p=0.9, sample_count=3, pred_len=10
-# → 指数自动: model=kronos-base,   lookback=400, temperature=1.0, top_p=0.99, sample_count=1, pred_len=10
+# → 指数自动: model=kronos-as-base, lookback=400, temperature=1.0, top_p=0.99, sample_count=1, pred_len=10
 ```
 
 需要不同行为时显式传参即可（显式值始终优先），例如预测更长horizon：
@@ -200,7 +200,7 @@ curl -s http://localhost:8000/v1/predict \
 }
 ```
 
-指数预测（自动路由到原版 `kronos-base`，参数同样自动填充指数预设）：
+指数预测（默认使用微调版 `kronos-as-base`，参数自动填充指数预设）：
 
 ```bash
 curl -s http://localhost:8000/v1/predict \
@@ -210,19 +210,19 @@ curl -s http://localhost:8000/v1/predict \
     "asset_type": "index",          # 可省; 裸 000xxx 代码歧义时必传
     "data": [ ...后复权/原始日线, 约 400 根... ]
   }'
-# → "model": "kronos-base", "asset_type": "index", "request": {"lookback": 400, "temperature": 1.0, "top_p": 0.99, "sample_count": 1, "pred_len": 10}
+# → "model": "kronos-as-base", "asset_type": "index", "request": {"lookback": 400, "temperature": 1.0, "top_p": 0.99, "sample_count": 1, "pred_len": 10}
 ```
 
 ### 双模型自动路由
 
-未显式传 `model` 时按标的类型分流（回测依据：指数微调在全部信号上劣于原版零样本，股票微调大幅改善股票预测——两模型各守所长）：
+**默认统一使用微调版**：2026-12 对深成指和创业板指开展的 1/3/5 日滚动回测中，微调版在 90/400 两种 lookback 下的方向准确率与价格误差均优于原版，因此不再把指数默认路由到原版。显式指定 `model=kronos-base` 仍可用于原版对照：
 
 | 优先级 | 规则 | 结果 |
 |---|---|---|
 | 1 | 请求显式带 `model` | 直接使用该模型，跳过路由 |
-| 2 | 请求带 `asset_type`（`index`/`stock`） | 按声明路由 |
-| 3 | `symbol` 自动识别（下表） | 指数→`kronos-base`，股票→`kronos-as-base` |
-| 4 | 无法识别 | 兜底 `default_model`（默认 `kronos-base`），`asset_type` 回显 `null` |
+| 2 | 请求带 `asset_type`（`index`/`stock`） | 使用对应路由配置；默认均为 `kronos-as-base` |
+| 3 | `symbol` 自动识别（下表） | 默认指数、股票均为 `kronos-as-base` |
+| 4 | 无法识别 | 兜底 `default_model`（默认 `kronos-as-base`），`asset_type` 回显 `null` |
 
 `symbol` 识别规则（大小写不敏感）：
 
@@ -254,7 +254,7 @@ curl -s http://localhost:8000/v1/tasks/<task_id> -H "X-API-Key: kron-…"
 
 #### ② 模型选择
 
-不传 `model` 让服务自动路由即可（指数→`kronos-base` 原版零样本，股票→`kronos-as-base` A股微调版，规则见上节）。仅在需要对照实验或指定小模型时显式传 `model`。裸 `000xxx` 代码（深市股票与指数共用段）务必带交易所前缀或显式 `asset_type`，否则走默认模型。
+不传 `model` 即统一使用 `kronos-as-base` A股微调版（股票、指数和未识别标的均如此，规则见上节）。仅在需要原版对照时显式传 `model=kronos-base`。裸 `000xxx` 代码（深市股票与指数共用段）务必带交易所前缀或显式 `asset_type`，否则走默认模型。
 
 #### ③ 场景参数配方
 
@@ -264,7 +264,7 @@ curl -s http://localhost:8000/v1/tasks/<task_id> -H "X-API-Key: kron-…"
 |---|---|---|---|---|---|---|
 | **指数轮动打分**（回测验证✅） | **400** | 10 | **1.0** | **0.99** | **1** | 对 14 个指数各调一次，按「**预测末根收盘**相对末根历史收盘涨幅」降序取 TopN 轮动（last 信号）。含成本年化超额 **+15.0%**（IR 1.08），两半窗 +13.0%/+12.3% 一致；旧配方（90/0.6/0.9/3·max）仅 +4.8%。「A股微调版」在此场景亦可（400/1.3/0.99/5·last：+13.0%、IR 1.27、回撤更小） |
 | **个股日线走势**（回测验证✅） | **90** | 10 | **1.3** | 0.9 | **3** | 默认路由 `kronos-as-base`；排序信号取「预测窗口**最低**收盘相对末根涨幅」（min，保守情景），191 只抽样 Top50 含成本年化超额 +7.9%。若显式用 `kronos-base`：改 **T=0.6、sample_count=1、mean 信号**（同域 +11.8%）——全市场路由是否切换待新参数全市场验证 |
-| **分钟线短线外推** | ~400 | ≤480 | 1.0 | 0.9 | 1 | 用原版 `kronos-base`（`model` 显式指定或 `asset_type` 缺省路由）；pred_len 大时走异步接口（未参与本次日线回测） |
+| **分钟线短线外推** | ~400 | ≤480 | 1.0 | 0.9 | 1 | 如需原版必须显式传 `model=kronos-base`；不传时与其他场景一样使用微调版。分钟线未参与本次日线回测，pred_len 大时走异步接口 |
 
 **网格回测的其他可操作结论**：温度是最大杠杆（指数域 T=0.3 全面垫底，忌低温；个股域 T=0.6 优于 1.3）；sample_count 对信号质量边际收益可忽略（指数域 sc=1 即最优，时延省 ~3 倍）；指数域 ICIR 随 pred_len 增大而上升（h20 > h10 > h5），更长持有周期的轮动值得尝试。
 

@@ -18,10 +18,10 @@ log = logging.getLogger("kronos.runtime_config")
 # key -> (default, type, restart_required, description)
 SCHEMA: dict[str, dict[str, Any]] = {
     "default_model": {
-        "default": "kronos-base",
+        "default": "kronos-as-base",
         "type": "str",
         "restart": False,
-        "desc": "未指定 model 参数且无法识别标的类型时使用的默认模型",
+        "desc": "未指定 model 参数且无法识别标的类型时使用的默认模型(A股全市场微调v1)",
     },
     "enable_asset_routing": {
         "default": True,
@@ -30,10 +30,10 @@ SCHEMA: dict[str, dict[str, Any]] = {
         "desc": "未显式指定 model 时按标的类型自动路由: 指数→index_model, 股票→stock_model",
     },
     "index_model": {
-        "default": "kronos-base",
+        "default": "kronos-as-base",
         "type": "str",
         "restart": False,
-        "desc": "指数标的路由到的模型(原版零样本, 指数回测最优 mean 信号 +12.6%/年)",
+        "desc": "指数标的路由到的模型(A股全市场微调v1, 2026-12 深成指/创业板指1/3/5日回测均优于原版)",
     },
     "stock_model": {
         "default": "kronos-as-base",

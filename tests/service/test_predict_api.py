@@ -18,7 +18,7 @@ def test_predict_invalid_key(client):
     assert r.status_code == 401
 
 
-def test_predict_validation_errors(client, api_key):
+def test_predict_validation_errors(client, api_key, fake_model):
     # pred_len out of schema bounds
     r = client.post("/v1/predict", headers=_hdr(api_key), json={"data": make_daily_candles(), "pred_len": 0})
     assert r.status_code == 422
@@ -44,6 +44,7 @@ def test_models_endpoint(client, api_key, fake_model):
     assert r.status_code == 200
     keys = [m["key"] for m in r.json()["models"]]
     assert keys == ["kronos-base", "kronos-as-base"]
+    assert r.json()["default_model"] == "kronos-as-base"
 
 
 def test_sync_predict_happy_path(client, api_key, fake_model):
@@ -72,11 +73,11 @@ def _req_of(resp):
 
 def test_param_presets_index_and_stock(client, api_key, fake_model):
     """零参数调用: 服务端按标的类型回填回测最优预设, 调用方无需关心采样参数."""
-    # 指数 -> kronos-base + 指数预设 (400 / 1.0 / 0.99 / 1)
+    # 指数 -> kronos-as-base + 指数预设 (400 / 1.0 / 0.99 / 1)
     r = client.post("/v1/predict", headers=_hdr(api_key),
                     json={"symbol": "sh000300", "data": make_daily_candles(420)})
     assert r.status_code == 200, r.text
-    assert r.json()["model"] == "kronos-base"
+    assert r.json()["model"] == "kronos-as-base"
     assert r.json()["asset_type"] == "index"
     assert _req_of(r) == {"pred_len": 10, "lookback": 400, "temperature": 1.0,
                           "top_k": 0, "top_p": 0.99, "sample_count": 1}

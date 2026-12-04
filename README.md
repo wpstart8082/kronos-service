@@ -91,7 +91,7 @@ resp = requests.post(
     "http://localhost:8000/v1/predict",
     headers={"X-API-Key": "kron-xxxx"},   # 在管理后台签发
     json={
-        # 股票代码 → 自动路由 kronos-as-base；指数（如 sh000300）→ 自动路由 kronos-base
+        # 未指定 model 时，股票和指数都默认使用 A 股微调版
         "symbol": "300308",
         "data": [
             {"timestamp": "2026-11-10", "open": 100.1, "high": 102.3, "low": 99.5,

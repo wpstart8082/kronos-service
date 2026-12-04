@@ -49,8 +49,8 @@ def test_sync_timeout_returns_task_id(client, api_key, fake_model):
     """Sync timeout path: 408 with task_id, result retrievable afterwards."""
     import threading
 
-    fake_model.load("kronos-base")  # populate _loaded with the fake predictor
-    original = fake_model._loaded["kronos-base"].predictor
+    fake_model.load("kronos-as-base")  # populate _loaded with the fake predictor
+    original = fake_model._loaded["kronos-as-base"].predictor
     release = threading.Event()
 
     class SlowPredictor:
@@ -58,7 +58,7 @@ def test_sync_timeout_returns_task_id(client, api_key, fake_model):
             release.wait(timeout=30)
             return original.predict(*a, **kw)
 
-    fake_model._loaded["kronos-base"].predictor = SlowPredictor()
+    fake_model._loaded["kronos-as-base"].predictor = SlowPredictor()
 
     # lower sync timeout for the test via runtime config
     client.app.state.cfg._cache["sync_timeout_seconds"] = 1

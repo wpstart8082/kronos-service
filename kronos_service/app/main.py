@@ -119,7 +119,7 @@ def create_app(settings: Settings | None = None, preload: list[str] | None = Non
         title="Kronos 预测服务",
         version=__version__,
         description="Kronos K线预测模型 REST API（股票/指数等任意品种 K 线预测；"
-        "未指定 model 时按标的类型自动路由：指数→kronos-base 原版零样本，股票→kronos-as-base A股微调版；"
+        "未指定 model 时统一使用 kronos-as-base A股微调版，显式指定 kronos-base 可使用原版；"
         "未指定的推理参数按标的类型自动填充回测最优预设。"
         "⚠️ 股票入参 K 线必须后复权(hfq)）",
         lifespan=lifespan,

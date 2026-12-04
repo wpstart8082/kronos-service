@@ -46,7 +46,9 @@ def test_config_get_put(client, admin_token):
     r = client.get("/api/admin/config", headers=headers)
     assert r.status_code == 200
     cfg = {c["key"]: c for c in r.json()["config"]}
-    assert cfg["default_model"]["value"] == "kronos-base"
+    assert cfg["default_model"]["value"] == "kronos-as-base"
+    assert cfg["index_model"]["value"] == "kronos-as-base"
+    assert cfg["stock_model"]["value"] == "kronos-as-base"
 
     r = client.put("/api/admin/config", headers=headers, json={"max_pred_len": 240, "enable_dynamic_batch": True})
     assert r.status_code == 200
